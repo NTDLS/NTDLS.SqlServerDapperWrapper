@@ -138,10 +138,10 @@ FROM
 WHERE
 	[ParentId] = @ParentId
 /* CUSTOM_ORDER::
-Id [tiebreaker]
+Id {tiebreaker}
 Name
 Link: Link, Name
-Position: Ordinal [default]
+Position: Ordinal {default}
 ::CUSTOM_ORDER */
 /* CUSTOM_PAGING::
 DefaultPageSize: 25
@@ -183,7 +183,7 @@ List<MenuItem> top5 = await MyConnection.QuerySortedAsync<MenuItem>("Scripts/Men
 ```
 
 - **`QueryPage` / `QueryPageAsync`** run two statements on one connection (and inside the current transaction, if any): a `SELECT COUNT(*)` over the script with its custom blocks removed, then the requested page. The page query is skipped when the page is past the last row. The script must contain a `CUSTOM_PAGING` block.
-- **`QuerySorted` / `QuerySortedAsync`** return all rows, or the first `top` rows when `top` is supplied. `top` is not limited by `MaxPageSize`, but it needs an `ORDER BY` (a `[default]` line or an order-by field).
+- **`QuerySorted` / `QuerySortedAsync`** return all rows, or the first `top` rows when `top` is supplied. `top` is not limited by `MaxPageSize`, but it needs an `ORDER BY` (a `{default}` line or an order-by field).
 - Pass `null` for the field, direction, page size, or page number to use the script's defaults, and `null` for the parameters if the script has none.
 - All four methods exist on both `SqlServerManagedFactory` and `SqlServerManagedInstance`, synchronous and `...Async`.
 
@@ -216,7 +216,7 @@ Inside either block, blank lines and lines starting with `--` are ignored.
 Every line has the same shape — a field name, optionally the column(s) to sort by, and optionally markers at the end:
 
 ```
-Field[: Column, Column...] [marker] [marker]
+Field[: Column, Column...] {marker} {marker}
 ```
 
 | Line | Meaning |
@@ -227,15 +227,15 @@ Field[: Column, Column...] [marker] [marker]
 | `Recent: CreatedDate DESC, Id` | A column with its own `ASC`/`DESC` keeps it; the others get the requested direction. |
 | `Name: [First Name]` | Columns may be bracketed, qualified (`p.FirstName`), or expressions (`COALESCE(Nick, FirstName)`). |
 
-Markers:
+Markers use curly braces, so they never clash with `[bracketed]` column names:
 
 | Marker | Meaning |
 | --- | --- |
-| `[default]` | This line is used when the caller requests no field. |
-| `[default desc]` / `[default asc]` | The same, with its own direction when the caller requests none. |
-| `[tiebreaker]` | This line's columns are appended to every `ORDER BY` (unless already in it) so rows with equal sort values page in a stable order. Use a unique column, or columns that are unique together (`Key: TenantId, Id [tiebreaker]`). |
+| `{default}` | This line is used when the caller requests no field. |
+| `{default desc}` / `{default asc}` | The same, with its own direction when the caller requests none. |
+| `{tiebreaker}` | This line's columns are appended to every `ORDER BY` (unless already in it) so rows with equal sort values page in a stable order. Use a unique column, or columns that are unique together (`Key: TenantId, Id {tiebreaker}`). |
 
-Markers go at the end of the line, in any order, and can be combined: `Id [default desc] [tiebreaker]` sorts by `Id` when no field is requested and also keeps every other sort stable. A line with a marker is still a field the caller can request.
+Markers go at the end of the line, in any order, and can be combined: `Id {default desc} {tiebreaker}` sorts by `Id` when no field is requested and also keeps every other sort stable. A line with a marker is still a field the caller can request.
 
 With the [example script](#example-script):
 
@@ -244,7 +244,7 @@ With the [example script](#example-script):
 | `Name` / `asc` | `ORDER BY Name ASC, Id ASC` |
 | `link` / `desc` | `ORDER BY Link DESC, Name DESC, Id DESC` (field names are case-insensitive) |
 | `Id` / `desc` | `ORDER BY Id DESC` (the tie-breaker is already present) |
-| *(none)* / *(none)* | `ORDER BY Ordinal ASC, Id ASC` (the `[default]` line) |
+| *(none)* / *(none)* | `ORDER BY Ordinal ASC, Id ASC` (the `{default}` line) |
 | `Ordinal` / `asc` | Throws — the field is named `Position`, not `Ordinal` |
 
 The clauses are shown on one line here; the generated SQL puts each column on its own line.
@@ -252,10 +252,10 @@ The clauses are shown on one line here; the generated SQL puts each column on it
 Rules:
 
 - Field names are matched case-insensitively. A requested field that isn't listed throws an exception — callers can only sort by what the script allows, so a user-supplied field name never ends up in the SQL text.
-- Direction is `DESC` only when `desc` is requested; otherwise `ASC`. If no direction is requested, the `[default asc|desc]` direction is used, then `ASC`. The tie-breaker uses the same direction.
-- If no field is requested and no line is marked `[default]`, the block is removed and no `ORDER BY` is emitted.
-- Marker names are case-insensitive. An unknown marker (e.g. a typo like `[defualt]`), the same marker twice on a line, more than one `[default]` or `[tiebreaker]` line in a block, or a line that can't be parsed throws an exception.
-- A bracketed name right after `:` or `,` is a column, not a marker, so `Name: [First Name]` works. A marker must follow a field or column (`Name: [default]` throws).
+- Direction is `DESC` only when `desc` is requested; otherwise `ASC`. If no direction is requested, the `{default asc|desc}` direction is used, then `ASC`. The tie-breaker uses the same direction.
+- If no field is requested and no line is marked `{default}`, the block is removed and no `ORDER BY` is emitted.
+- Marker names are case-insensitive and tolerate extra spaces (`{ Default  DESC }`). These throw an exception: an unknown marker (e.g. a typo like `{defualt}`), a marker anywhere but the end of the line (`{default} Name`), a marker with no field or column before it (`Name: {default}`), the same marker twice on a line, more than one `{default}` or `{tiebreaker}` line in a block, or a line that can't be parsed.
+- A marker written with square brackets after a field or column (`Name [default]`) throws with a hint to use `{default}`. A bracketed column on its own or after `:` or `,` is still a column, so `Def: [Default]` sorts by a column named `Default`.
 
 ### Custom paging (`CUSTOM_PAGING`)
 
@@ -282,7 +282,7 @@ Rules:
 - Page numbers are 1-based. A page size below 1 or a page number below 1 throws an exception.
 - If no page size is requested and the block has no `DefaultPageSize`, the block is removed and all rows are returned (`QueryPage` throws instead, since it needs a page size).
 - An empty block (`/* CUSTOM_PAGING:: ::CUSTOM_PAGING */`) is valid: paging then happens only when the caller supplies a page size.
-- SQL Server requires an `ORDER BY` before `OFFSET/FETCH`. Place the paging block after your `ORDER BY` or after a `CUSTOM_ORDER` block that has a `[default]` line, so an `ORDER BY` is always present when paging is applied.
+- SQL Server requires an `ORDER BY` before `OFFSET/FETCH`. Place the paging block after your `ORDER BY` or after a `CUSTOM_ORDER` block that has a `{default}` line, so an `ORDER BY` is always present when paging is applied.
 
 ## License
 

@@ -24,9 +24,9 @@ namespace NTDLS.SqlServerDapperWrapper
         /// Matches a custom order block, tolerating any whitespace/newlines around the tags, e.g.:
         /// <code>
         /// /* CUSTOM_ORDER::
-        /// Id [tiebreaker]
+        /// Id {tiebreaker}
         /// Name: LastName, FirstName
-        /// Position: Ordinal [default]
+        /// Position: Ordinal {default}
         /// ::CUSTOM_ORDER */
         /// </code>
         /// </summary>
@@ -48,12 +48,19 @@ namespace NTDLS.SqlServerDapperWrapper
         private static partial Regex CustomPagingBlockRegex();
 
         /// <summary>
-        /// Matches one [marker] at the end of an order line. A bracketed group only counts as a marker when it
-        /// follows a field or column after whitespace, so a bracketed column such as "Name: [First Name]"
-        /// (which follows ':' or ',') is left alone.
+        /// Matches one {marker} at the end of an order line. Braces are not used in T-SQL column names or
+        /// expressions, so they never clash with bracketed columns such as "[First Name]".
         /// </summary>
-        [GeneratedRegex(@"(?<=[^\s,:])\s+\[(?<marker>[^\[\]]*)\]\s*$", RegexOptions.CultureInvariant)]
+        [GeneratedRegex(@"\{(?<marker>[^{}]*)\}\s*$", RegexOptions.CultureInvariant)]
         private static partial Regex TrailingMarkerRegex();
+
+        /// <summary>
+        /// Matches a square-bracketed group that trails a field or column after whitespace (e.g. "Name [default]"),
+        /// used to catch "[default]" written instead of "{default}". A bracketed column right after ':' or ','
+        /// (e.g. "Def: [Default]") or on its own is a real column and is not matched.
+        /// </summary>
+        [GeneratedRegex(@"(?<=[^\s,:.])\s+\[(?<marker>[^\[\]]*)\]\s*$", RegexOptions.CultureInvariant)]
+        private static partial Regex BracketMarkerRegex();
 
         /// <summary>
         /// Matches the content of a known marker: "default", "default asc", "default desc" or "tiebreaker".
@@ -102,9 +109,9 @@ namespace NTDLS.SqlServerDapperWrapper
         /// Each line in the block maps a caller-supplied field name to one or more columns ("Name: LastName, FirstName"),
         /// or to a column of the same name when no column is given ("Id"). The requested direction is applied to
         /// every column that does not specify its own ASC/DESC. Markers go at the end of a line, in any order:
-        /// [default] (or [default asc] / [default desc]) marks the line used when no field name is supplied, and
-        /// [tiebreaker] marks the line whose columns are appended to every ORDER BY (unless already present)
-        /// so that paging is stable. When no field name is supplied and no line is marked [default],
+        /// {default} (or {default asc} / {default desc}) marks the line used when no field name is supplied, and
+        /// {tiebreaker} marks the line whose columns are appended to every ORDER BY (unless already present)
+        /// so that paging is stable. When no field name is supplied and no line is marked {default},
         /// the block is removed and no ORDER BY is emitted.
         /// </summary>
         public static string TransposeOrderby(string scriptText, string? orderByFieldName, string? orderByDirection)
@@ -118,7 +125,7 @@ namespace NTDLS.SqlServerDapperWrapper
         /// pageNumber is 1-based and defaults to 1. When no page size is supplied and the block has no
         /// DefaultPageSize, the block is removed and all rows are returned.
         /// SQL Server requires an ORDER BY before OFFSET/FETCH, so place this block after the ORDER BY
-        /// (or after a CUSTOM_ORDER block that always produces one, i.e. has a [default]).
+        /// (or after a CUSTOM_ORDER block that always produces one, i.e. has a {default}).
         /// </summary>
         public static string TransposePaging(string scriptText, int? pageSize, int? pageNumber)
             => TransposePaging(scriptText, pageSize, pageNumber, parameterize: false, out _);
@@ -229,7 +236,7 @@ namespace NTDLS.SqlServerDapperWrapper
                     {
                         if (defaultMapping != null)
                         {
-                            throw new Exception($"More than one [default] custom order was found in '{scriptText}'.");
+                            throw new Exception($"More than one {{default}} custom order was found in '{scriptText}'.");
                         }
                         defaultMapping = parsed.Mapping;
                     }
@@ -238,7 +245,7 @@ namespace NTDLS.SqlServerDapperWrapper
                     {
                         if (tieBreaker != null)
                         {
-                            throw new Exception($"More than one [tiebreaker] custom order was found in '{scriptText}'.");
+                            throw new Exception($"More than one {{tiebreaker}} custom order was found in '{scriptText}'.");
                         }
                         tieBreaker = parsed.Mapping;
                     }
@@ -258,7 +265,7 @@ namespace NTDLS.SqlServerDapperWrapper
                     throw new Exception($"No custom order mapping was found in '{scriptText}' for the field '{orderByFieldName}'.");
                 }
 
-                //Caller's direction wins, then the [default asc|desc] direction, then ascending.
+                //Caller's direction wins, then the {default asc|desc} direction, then ascending.
                 var direction = !string.IsNullOrWhiteSpace(orderByDirection) ? orderByDirection : selected.DefaultDirection;
                 direction = string.Equals(direction, "desc", StringComparison.InvariantCultureIgnoreCase) ? "DESC" : "ASC";
 
@@ -306,7 +313,7 @@ namespace NTDLS.SqlServerDapperWrapper
             if (top != null && orderByClausesEmitted == 0)
             {
                 throw new Exception("A top row count was requested, but the script produced no ORDER BY. "
-                    + "Add a CUSTOM_ORDER block with a [default] line or supply an order by field.");
+                    + "Add a CUSTOM_ORDER block with a {default} line or supply an order by field.");
             }
 
             return result;
@@ -385,8 +392,8 @@ namespace NTDLS.SqlServerDapperWrapper
         private record ParsedOrderLine(string Key, OrderMapping Mapping, bool IsDefault, bool IsTieBreaker);
 
         /// <summary>
-        /// Parses one order line: "Field[: Column, Column...] [marker] [marker]".
-        /// Markers are [default], [default asc], [default desc] and [tiebreaker], in any order.
+        /// Parses one order line: "Field[: Column, Column...] {marker} {marker}".
+        /// Markers are {default}, {default asc}, {default desc} and {tiebreaker}, in any order.
         /// </summary>
         private static ParsedOrderLine ParseOrderLine(string line, string scriptText)
         {
@@ -394,7 +401,7 @@ namespace NTDLS.SqlServerDapperWrapper
             bool isTieBreaker = false;
             string? defaultDirection = null;
 
-            //Peel [markers] off the end of the line, right to left.
+            //Peel {markers} off the end of the line, right to left.
             var body = line;
             Match markerMatch;
             while ((markerMatch = TrailingMarkerRegex().Match(body)).Success)
@@ -402,14 +409,14 @@ namespace NTDLS.SqlServerDapperWrapper
                 var marker = MarkerRegex().Match(markerMatch.Groups["marker"].Value);
                 if (!marker.Success)
                 {
-                    throw new Exception($"Unknown custom order marker '[{markerMatch.Groups["marker"].Value}]' in '{scriptText}': {line}");
+                    throw new Exception($"Unknown custom order marker '{{{markerMatch.Groups["marker"].Value}}}' in '{scriptText}': {line}");
                 }
 
                 if (marker.Groups["default"].Success)
                 {
                     if (isDefault)
                     {
-                        throw new Exception($"Duplicate [default] marker in '{scriptText}': {line}");
+                        throw new Exception($"Duplicate {{default}} marker in '{scriptText}': {line}");
                     }
                     isDefault = true;
                     defaultDirection = marker.Groups["dir"].Success ? marker.Groups["dir"].Value : null;
@@ -418,7 +425,7 @@ namespace NTDLS.SqlServerDapperWrapper
                 {
                     if (isTieBreaker)
                     {
-                        throw new Exception($"Duplicate [tiebreaker] marker in '{scriptText}': {line}");
+                        throw new Exception($"Duplicate {{tiebreaker}} marker in '{scriptText}': {line}");
                     }
                     isTieBreaker = true;
                 }
@@ -431,18 +438,23 @@ namespace NTDLS.SqlServerDapperWrapper
             var key = (colon >= 0 ? body.Substring(0, colon) : body).Trim();
             var columns = colon >= 0 ? body.Substring(colon + 1).Trim() : key;
 
-            if (key.Length == 0 || columns.Length == 0 || key.IndexOfAny(['[', ']']) >= 0)
+            //Braces are only valid as trailing markers, so any left over are misplaced (e.g. "{default} Name").
+            if (body.IndexOfAny(['{', '}']) >= 0)
+            {
+                throw new Exception($"Custom order markers must be at the end of the line in '{scriptText}': {line}");
+            }
+
+            if (key.Length == 0 || columns.Length == 0)
             {
                 throw new Exception($"Invalid custom order line in '{scriptText}': {line}");
             }
 
-            //A marker written where a column belongs (e.g. "Name: [default]") is a mistake, not a column named "default".
-            foreach (var column in SplitColumns(columns))
+            //Catch markers written with square brackets (e.g. "Name [default]"), which would otherwise be read as a column.
+            var bracketMarker = BracketMarkerRegex().Match(body);
+            if (bracketMarker.Success && MarkerRegex().IsMatch(bracketMarker.Groups["marker"].Value))
             {
-                if (column.StartsWith('[') && column.EndsWith(']') && MarkerRegex().IsMatch(column[1..^1]))
-                {
-                    throw new Exception($"Custom order marker '{column}' must follow a field or column in '{scriptText}': {line}");
-                }
+                throw new Exception($"Custom order markers use braces, not square brackets: "
+                    + $"write '{{{bracketMarker.Groups["marker"].Value.Trim()}}}' in '{scriptText}': {line}");
             }
 
             return new ParsedOrderLine(key, new OrderMapping(columns, defaultDirection), isDefault, isTieBreaker);

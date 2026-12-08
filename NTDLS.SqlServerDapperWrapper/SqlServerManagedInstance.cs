@@ -778,13 +778,13 @@ namespace NTDLS.SqlServerDapperWrapper
         /// <summary>
         /// Runs a script for one page: the total number of matching rows, and the rows of the requested page.
         /// The script must contain a CUSTOM_PAGING block and should contain a CUSTOM_ORDER block (ideally with a
-        /// [tiebreaker] line so pages are stable). The count is taken by wrapping the script, with its custom blocks
+        /// {tiebreaker} line so pages are stable). The count is taken by wrapping the script, with its custom blocks
         /// removed, in SELECT COUNT(*) FROM (...), so the script must be a single SELECT statement (no CTE).
         /// </summary>
         /// <typeparam name="T">The row type.</typeparam>
         /// <param name="sqlTextOrEmbeddedResource">tSQL text or the name and path of an embedded resource file.</param>
         /// <param name="param">Query parameters, or null.</param>
-        /// <param name="orderByFieldName">A field name listed in the CUSTOM_ORDER block, or null for its [default].</param>
+        /// <param name="orderByFieldName">A field name listed in the CUSTOM_ORDER block, or null for its {default}.</param>
         /// <param name="orderByDirection">"asc" or "desc", or null for the block's default (then ascending).</param>
         /// <param name="pageSize">The page size, or null for the CUSTOM_PAGING block's DefaultPageSize.</param>
         /// <param name="pageNumber">The 1-based page number, or null for the first page.</param>
@@ -812,13 +812,13 @@ namespace NTDLS.SqlServerDapperWrapper
         /// <summary>
         /// Runs a script for one page: the total number of matching rows, and the rows of the requested page.
         /// The script must contain a CUSTOM_PAGING block and should contain a CUSTOM_ORDER block (ideally with a
-        /// [tiebreaker] line so pages are stable). The count is taken by wrapping the script, with its custom blocks
+        /// {tiebreaker} line so pages are stable). The count is taken by wrapping the script, with its custom blocks
         /// removed, in SELECT COUNT(*) FROM (...), so the script must be a single SELECT statement (no CTE).
         /// </summary>
         /// <typeparam name="T">The row type.</typeparam>
         /// <param name="sqlTextOrEmbeddedResource">tSQL text or the name and path of an embedded resource file.</param>
         /// <param name="param">Query parameters, or null.</param>
-        /// <param name="orderByFieldName">A field name listed in the CUSTOM_ORDER block, or null for its [default].</param>
+        /// <param name="orderByFieldName">A field name listed in the CUSTOM_ORDER block, or null for its {default}.</param>
         /// <param name="orderByDirection">"asc" or "desc", or null for the block's default (then ascending).</param>
         /// <param name="pageSize">The page size, or null for the CUSTOM_PAGING block's DefaultPageSize.</param>
         /// <param name="pageNumber">The 1-based page number, or null for the first page.</param>
@@ -846,12 +846,12 @@ namespace NTDLS.SqlServerDapperWrapper
         /// <summary>
         /// Runs a script and returns every matching row (or the first <paramref name="top"/>) in the requested order.
         /// CUSTOM_ORDER blocks are applied and CUSTOM_PAGING blocks are removed. When top is supplied, the script
-        /// must produce an ORDER BY (a CUSTOM_ORDER block with a [default] line, or an order by field).
+        /// must produce an ORDER BY (a CUSTOM_ORDER block with a {default} line, or an order by field).
         /// </summary>
         /// <typeparam name="T">The row type.</typeparam>
         /// <param name="sqlTextOrEmbeddedResource">tSQL text or the name and path of an embedded resource file.</param>
         /// <param name="param">Query parameters, or null.</param>
-        /// <param name="orderByFieldName">A field name listed in the CUSTOM_ORDER block, or null for its [default].</param>
+        /// <param name="orderByFieldName">A field name listed in the CUSTOM_ORDER block, or null for its {default}.</param>
         /// <param name="orderByDirection">"asc" or "desc", or null for the block's default (then ascending).</param>
         /// <param name="top">The maximum number of rows to return, or null for all rows. Not limited by MaxPageSize.</param>
         /// <param name="commandTimeout" optional="true">The command timeout in seconds.</param>
@@ -868,12 +868,12 @@ namespace NTDLS.SqlServerDapperWrapper
         /// <summary>
         /// Runs a script and returns every matching row (or the first <paramref name="top"/>) in the requested order.
         /// CUSTOM_ORDER blocks are applied and CUSTOM_PAGING blocks are removed. When top is supplied, the script
-        /// must produce an ORDER BY (a CUSTOM_ORDER block with a [default] line, or an order by field).
+        /// must produce an ORDER BY (a CUSTOM_ORDER block with a {default} line, or an order by field).
         /// </summary>
         /// <typeparam name="T">The row type.</typeparam>
         /// <param name="sqlTextOrEmbeddedResource">tSQL text or the name and path of an embedded resource file.</param>
         /// <param name="param">Query parameters, or null.</param>
-        /// <param name="orderByFieldName">A field name listed in the CUSTOM_ORDER block, or null for its [default].</param>
+        /// <param name="orderByFieldName">A field name listed in the CUSTOM_ORDER block, or null for its {default}.</param>
         /// <param name="orderByDirection">"asc" or "desc", or null for the block's default (then ascending).</param>
         /// <param name="top">The maximum number of rows to return, or null for all rows. Not limited by MaxPageSize.</param>
         /// <param name="commandTimeout" optional="true">The command timeout in seconds.</param>
