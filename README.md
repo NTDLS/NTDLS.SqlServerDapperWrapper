@@ -138,11 +138,10 @@ FROM
 WHERE
 	[ParentId] = @ParentId
 /* CUSTOM_ORDER::
-Id
+Id [tiebreaker]
 Name
 Link: Link, Name
 Position: Ordinal [default]
-[tiebreaker] Id
 ::CUSTOM_ORDER */
 /* CUSTOM_PAGING::
 DefaultPageSize: 25
@@ -214,7 +213,11 @@ Inside either block, blank lines and lines starting with `--` are ignored.
 
 ### Custom ordering (`CUSTOM_ORDER`)
 
-Each line maps a field name the caller may request to the column(s) to sort by:
+Every line has the same shape — a field name, optionally the column(s) to sort by, and optionally markers at the end:
+
+```
+Field[: Column, Column...] [marker] [marker]
+```
 
 | Line | Meaning |
 | --- | --- |
@@ -223,9 +226,16 @@ Each line maps a field name the caller may request to the column(s) to sort by:
 | `Link: Link, Name` | Several columns; the requested direction is applied to each. |
 | `Recent: CreatedDate DESC, Id` | A column with its own `ASC`/`DESC` keeps it; the others get the requested direction. |
 | `Name: [First Name]` | Columns may be bracketed, qualified (`p.FirstName`), or expressions (`COALESCE(Nick, FirstName)`). |
-| `Ordinal [default]` | Used when the caller requests no field. |
-| `Position: Ordinal [default desc]` | A default with its own direction (`[default asc]` also works). |
-| `[tiebreaker] Id` | Appended to every `ORDER BY` (unless already in it) so rows with equal sort values page in a stable order. Use a unique column. |
+
+Markers:
+
+| Marker | Meaning |
+| --- | --- |
+| `[default]` | This line is used when the caller requests no field. |
+| `[default desc]` / `[default asc]` | The same, with its own direction when the caller requests none. |
+| `[tiebreaker]` | This line's columns are appended to every `ORDER BY` (unless already in it) so rows with equal sort values page in a stable order. Use a unique column, or columns that are unique together (`Key: TenantId, Id [tiebreaker]`). |
+
+Markers go at the end of the line, in any order, and can be combined: `Id [default desc] [tiebreaker]` sorts by `Id` when no field is requested and also keeps every other sort stable. A line with a marker is still a field the caller can request.
 
 With the [example script](#example-script):
 
@@ -244,7 +254,8 @@ Rules:
 - Field names are matched case-insensitively. A requested field that isn't listed throws an exception — callers can only sort by what the script allows, so a user-supplied field name never ends up in the SQL text.
 - Direction is `DESC` only when `desc` is requested; otherwise `ASC`. If no direction is requested, the `[default asc|desc]` direction is used, then `ASC`. The tie-breaker uses the same direction.
 - If no field is requested and no line is marked `[default]`, the block is removed and no `ORDER BY` is emitted.
-- More than one `[default]` or `[tiebreaker]` line, or a line that can't be parsed, throws an exception.
+- Marker names are case-insensitive. An unknown marker (e.g. a typo like `[defualt]`), the same marker twice on a line, more than one `[default]` or `[tiebreaker]` line in a block, or a line that can't be parsed throws an exception.
+- A bracketed name right after `:` or `,` is a column, not a marker, so `Name: [First Name]` works. A marker must follow a field or column (`Name: [default]` throws).
 
 ### Custom paging (`CUSTOM_PAGING`)
 

@@ -24,10 +24,9 @@ namespace NTDLS.SqlServerDapperWrapper
         /// Matches a custom order block, tolerating any whitespace/newlines around the tags, e.g.:
         /// <code>
         /// /* CUSTOM_ORDER::
-        /// Id
+        /// Id [tiebreaker]
         /// Name: LastName, FirstName
-        /// Ordinal: FieldOrdinal [default]
-        /// [tiebreaker] Id
+        /// Position: Ordinal [default]
         /// ::CUSTOM_ORDER */
         /// </code>
         /// </summary>
@@ -49,19 +48,19 @@ namespace NTDLS.SqlServerDapperWrapper
         private static partial Regex CustomPagingBlockRegex();
 
         /// <summary>
-        /// Matches the tie-breaker line of an order block: "[tiebreaker] Column".
+        /// Matches one [marker] at the end of an order line. A bracketed group only counts as a marker when it
+        /// follows a field or column after whitespace, so a bracketed column such as "Name: [First Name]"
+        /// (which follows ':' or ',') is left alone.
         /// </summary>
-        [GeneratedRegex(@"^\[\s*tiebreaker\s*\]\s*(?<column>.+)$",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-        private static partial Regex TieBreakerLineRegex();
+        [GeneratedRegex(@"(?<=[^\s,:])\s+\[(?<marker>[^\[\]]*)\]\s*$", RegexOptions.CultureInvariant)]
+        private static partial Regex TrailingMarkerRegex();
 
         /// <summary>
-        /// Matches one order mapping line: "Key", "Key: Column[, Column...]", optionally followed by
-        /// "[default]", "[default asc]" or "[default desc]".
+        /// Matches the content of a known marker: "default", "default asc", "default desc" or "tiebreaker".
         /// </summary>
-        [GeneratedRegex(@"^(?<key>[^:]+?)\s*(?::\s*(?<column>.+?))?\s*(?<default>\[\s*default(?:\s+(?<dir>asc|desc))?\s*\])?$",
+        [GeneratedRegex(@"^\s*(?:(?<default>default)(?:\s+(?<dir>asc|desc))?|(?<tiebreaker>tiebreaker))\s*$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-        private static partial Regex MappingLineRegex();
+        private static partial Regex MarkerRegex();
 
         /// <summary>
         /// Matches an explicit ASC/DESC at the end of an order by column.
@@ -102,9 +101,10 @@ namespace NTDLS.SqlServerDapperWrapper
         /// Replaces each CUSTOM_ORDER block in the script with an ORDER BY clause.
         /// Each line in the block maps a caller-supplied field name to one or more columns ("Name: LastName, FirstName"),
         /// or to a column of the same name when no column is given ("Id"). The requested direction is applied to
-        /// every column that does not specify its own ASC/DESC. A "[tiebreaker] Column" line is appended to every
-        /// ORDER BY (unless already present) so that paging is stable.
-        /// When no field name is supplied, the line marked [default] is used; if there is none,
+        /// every column that does not specify its own ASC/DESC. Markers go at the end of a line, in any order:
+        /// [default] (or [default asc] / [default desc]) marks the line used when no field name is supplied, and
+        /// [tiebreaker] marks the line whose columns are appended to every ORDER BY (unless already present)
+        /// so that paging is stable. When no field name is supplied and no line is marked [default],
         /// the block is removed and no ORDER BY is emitted.
         /// </summary>
         public static string TransposeOrderby(string scriptText, string? orderByFieldName, string? orderByDirection)
@@ -212,7 +212,7 @@ namespace NTDLS.SqlServerDapperWrapper
             {
                 var mappings = new Dictionary<string, OrderMapping>(StringComparer.InvariantCultureIgnoreCase);
                 OrderMapping? defaultMapping = null;
-                string? tieBreaker = null;
+                OrderMapping? tieBreaker = null;
 
                 foreach (var rawLine in blockMatch.Groups["body"].Value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
                 {
@@ -222,36 +222,25 @@ namespace NTDLS.SqlServerDapperWrapper
                         continue;
                     }
 
-                    var tieBreakerMatch = TieBreakerLineRegex().Match(line);
-                    if (tieBreakerMatch.Success)
-                    {
-                        if (tieBreaker != null)
-                        {
-                            throw new Exception($"More than one [tiebreaker] custom order was found in '{scriptText}'.");
-                        }
-                        tieBreaker = tieBreakerMatch.Groups["column"].Value.Trim();
-                        continue;
-                    }
+                    var parsed = ParseOrderLine(line, scriptText);
+                    mappings[parsed.Key] = parsed.Mapping;
 
-                    var lineMatch = MappingLineRegex().Match(line);
-                    if (!lineMatch.Success)
-                    {
-                        throw new Exception($"Invalid custom order line in '{scriptText}': {line}");
-                    }
-
-                    var key = lineMatch.Groups["key"].Value.Trim();
-                    var columns = lineMatch.Groups["column"].Success ? lineMatch.Groups["column"].Value.Trim() : key;
-                    var mapping = new OrderMapping(columns, lineMatch.Groups["dir"].Success ? lineMatch.Groups["dir"].Value : null);
-
-                    mappings[key] = mapping;
-
-                    if (lineMatch.Groups["default"].Success)
+                    if (parsed.IsDefault)
                     {
                         if (defaultMapping != null)
                         {
                             throw new Exception($"More than one [default] custom order was found in '{scriptText}'.");
                         }
-                        defaultMapping = mapping;
+                        defaultMapping = parsed.Mapping;
+                    }
+
+                    if (parsed.IsTieBreaker)
+                    {
+                        if (tieBreaker != null)
+                        {
+                            throw new Exception($"More than one [tiebreaker] custom order was found in '{scriptText}'.");
+                        }
+                        tieBreaker = parsed.Mapping;
                     }
                 }
 
@@ -291,9 +280,17 @@ namespace NTDLS.SqlServerDapperWrapper
                     }
                 }
 
-                if (tieBreaker != null && !seenColumns.Contains(tieBreaker))
+                if (tieBreaker != null)
                 {
-                    parts.Add($"{tieBreaker} {direction}");
+                    foreach (var column in SplitColumns(tieBreaker.Columns))
+                    {
+                        var explicitDirection = TrailingDirectionRegex().Match(column);
+                        var name = explicitDirection.Success ? column.Substring(0, explicitDirection.Index).Trim() : column;
+                        if (seenColumns.Add(name))
+                        {
+                            parts.Add(explicitDirection.Success ? column : $"{column} {direction}");
+                        }
+                    }
                 }
 
                 orderByClausesEmitted++;
@@ -383,6 +380,72 @@ namespace NTDLS.SqlServerDapperWrapper
 
             window = resolvedWindow;
             return result;
+        }
+
+        private record ParsedOrderLine(string Key, OrderMapping Mapping, bool IsDefault, bool IsTieBreaker);
+
+        /// <summary>
+        /// Parses one order line: "Field[: Column, Column...] [marker] [marker]".
+        /// Markers are [default], [default asc], [default desc] and [tiebreaker], in any order.
+        /// </summary>
+        private static ParsedOrderLine ParseOrderLine(string line, string scriptText)
+        {
+            bool isDefault = false;
+            bool isTieBreaker = false;
+            string? defaultDirection = null;
+
+            //Peel [markers] off the end of the line, right to left.
+            var body = line;
+            Match markerMatch;
+            while ((markerMatch = TrailingMarkerRegex().Match(body)).Success)
+            {
+                var marker = MarkerRegex().Match(markerMatch.Groups["marker"].Value);
+                if (!marker.Success)
+                {
+                    throw new Exception($"Unknown custom order marker '[{markerMatch.Groups["marker"].Value}]' in '{scriptText}': {line}");
+                }
+
+                if (marker.Groups["default"].Success)
+                {
+                    if (isDefault)
+                    {
+                        throw new Exception($"Duplicate [default] marker in '{scriptText}': {line}");
+                    }
+                    isDefault = true;
+                    defaultDirection = marker.Groups["dir"].Success ? marker.Groups["dir"].Value : null;
+                }
+                else
+                {
+                    if (isTieBreaker)
+                    {
+                        throw new Exception($"Duplicate [tiebreaker] marker in '{scriptText}': {line}");
+                    }
+                    isTieBreaker = true;
+                }
+
+                body = body.Substring(0, markerMatch.Index).TrimEnd();
+            }
+
+            //What is left is "Field" or "Field: Column, Column...".
+            int colon = body.IndexOf(':');
+            var key = (colon >= 0 ? body.Substring(0, colon) : body).Trim();
+            var columns = colon >= 0 ? body.Substring(colon + 1).Trim() : key;
+
+            if (key.Length == 0 || columns.Length == 0 || key.IndexOfAny(['[', ']']) >= 0)
+            {
+                throw new Exception($"Invalid custom order line in '{scriptText}': {line}");
+            }
+
+            //A marker written where a column belongs (e.g. "Name: [default]") is a mistake, not a column named "default".
+            foreach (var column in SplitColumns(columns))
+            {
+                if (column.StartsWith('[') && column.EndsWith(']') && MarkerRegex().IsMatch(column[1..^1]))
+                {
+                    throw new Exception($"Custom order marker '{column}' must follow a field or column in '{scriptText}': {line}");
+                }
+            }
+
+            return new ParsedOrderLine(key, new OrderMapping(columns, defaultDirection), isDefault, isTieBreaker);
         }
 
         /// <summary>
