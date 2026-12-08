@@ -674,5 +674,33 @@ namespace NTDLS.SqlServerDapperWrapper
         }
 
         #endregion
+
+        #region Custom ordering and paging.
+
+        /// <inheritdoc cref="SqlServerManagedInstance.QueryPage{T}(string, object?, string?, string?, int?, int?, int?)"/>
+        public PagedResult<T> QueryPage<T>(string sqlTextOrEmbeddedResource, object? param,
+            string? orderByFieldName, string? orderByDirection, int? pageSize, int? pageNumber, int? commandTimeout = null)
+            => Ephemeral(DefaultConnectionString, o => o.QueryPage<T>(sqlTextOrEmbeddedResource, param,
+                orderByFieldName, orderByDirection, pageSize, pageNumber, commandTimeout));
+
+        /// <inheritdoc cref="SqlServerManagedInstance.QueryPageAsync{T}(string, object?, string?, string?, int?, int?, int?)"/>
+        public async Task<PagedResult<T>> QueryPageAsync<T>(string sqlTextOrEmbeddedResource, object? param,
+            string? orderByFieldName, string? orderByDirection, int? pageSize, int? pageNumber, int? commandTimeout = null)
+            => await EphemeralAsync(DefaultConnectionString, async o => await o.QueryPageAsync<T>(sqlTextOrEmbeddedResource, param,
+                orderByFieldName, orderByDirection, pageSize, pageNumber, commandTimeout));
+
+        /// <inheritdoc cref="SqlServerManagedInstance.QuerySorted{T}(string, object?, string?, string?, int?, int?)"/>
+        public List<T> QuerySorted<T>(string sqlTextOrEmbeddedResource, object? param,
+            string? orderByFieldName, string? orderByDirection, int? top = null, int? commandTimeout = null)
+            => Ephemeral(DefaultConnectionString, o => o.QuerySorted<T>(sqlTextOrEmbeddedResource, param,
+                orderByFieldName, orderByDirection, top, commandTimeout));
+
+        /// <inheritdoc cref="SqlServerManagedInstance.QuerySortedAsync{T}(string, object?, string?, string?, int?, int?)"/>
+        public async Task<List<T>> QuerySortedAsync<T>(string sqlTextOrEmbeddedResource, object? param,
+            string? orderByFieldName, string? orderByDirection, int? top = null, int? commandTimeout = null)
+            => await EphemeralAsync(DefaultConnectionString, async o => await o.QuerySortedAsync<T>(sqlTextOrEmbeddedResource, param,
+                orderByFieldName, orderByDirection, top, commandTimeout));
+
+        #endregion
     }
 }
