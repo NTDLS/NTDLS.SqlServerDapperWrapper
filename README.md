@@ -123,6 +123,79 @@ Full Dapper-style coverage is provided: `Query`, `QueryFirst`, `QueryFirstOrDefa
 
 Scripts can contain special comment blocks that are replaced at runtime with an `ORDER BY` clause and/or an `OFFSET ... FETCH` clause, based on an order-by field name, sort direction, page size, and page number supplied by the caller. Because the blocks are SQL comments, the script still runs as-is in SSMS or any other tool.
 
+### Example script
+
+The examples in this section use this script, embedded in the project as `Scripts/MenuItems.sql`:
+
+```sql
+SELECT
+	[Id] as [Id],
+	[Name] as [Name],
+	[Link] as [Link],
+	[Ordinal] as [Ordinal]
+FROM
+	[MenuItem]
+WHERE
+	[ParentId] = @ParentId
+/* CUSTOM_ORDER::
+Id
+Name
+Link: Link, Name
+Position: Ordinal [default]
+[tiebreaker] Id
+::CUSTOM_ORDER */
+/* CUSTOM_PAGING::
+DefaultPageSize: 25
+MaxPageSize: 100
+::CUSTOM_PAGING */
+```
+
+### Querying a page or a sorted list
+
+```csharp
+public class MenuItem
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Link { get; set; } = string.Empty;
+    public int Ordinal { get; set; }
+}
+
+// One page plus the total row count: applies CUSTOM_ORDER and CUSTOM_PAGING, and runs a COUNT(*).
+PagedResult<MenuItem> page = await MyConnection.QueryPageAsync<MenuItem>(
+    "Scripts/MenuItems.sql", new { ParentId = 5 },
+    orderByFieldName: "Name", orderByDirection: "desc", pageSize: 20, pageNumber: 3);
+
+Console.WriteLine($"Page {page.PageNumber} of {page.TotalPages} ({page.TotalCount} rows)");
+foreach (var item in page.Items)
+{
+    Console.WriteLine($"{item.Id} {item.Name}");
+}
+
+// The script's defaults: ordered by Position (Ordinal), 25 rows per page, first page.
+PagedResult<MenuItem> firstPage = await MyConnection.QueryPageAsync<MenuItem>(
+    "Scripts/MenuItems.sql", new { ParentId = 5 }, null, null, null, null);
+
+// Every row in the requested order: applies CUSTOM_ORDER and removes CUSTOM_PAGING.
+List<MenuItem> all = await MyConnection.QuerySortedAsync<MenuItem>("Scripts/MenuItems.sql", new { ParentId = 5 }, "Link", "asc");
+
+// The first 5 rows in the default order.
+List<MenuItem> top5 = await MyConnection.QuerySortedAsync<MenuItem>("Scripts/MenuItems.sql", new { ParentId = 5 }, null, null, top: 5);
+```
+
+- **`QueryPage` / `QueryPageAsync`** run two statements on one connection (and inside the current transaction, if any): a `SELECT COUNT(*)` over the script with its custom blocks removed, then the requested page. The page query is skipped when the page is past the last row. The script must contain a `CUSTOM_PAGING` block.
+- **`QuerySorted` / `QuerySortedAsync`** return all rows, or the first `top` rows when `top` is supplied. `top` is not limited by `MaxPageSize`, but it needs an `ORDER BY` (a `[default]` line or an order-by field).
+- Pass `null` for the field, direction, page size, or page number to use the script's defaults, and `null` for the parameters if the script has none.
+- All four methods exist on both `SqlServerManagedFactory` and `SqlServerManagedInstance`, synchronous and `...Async`.
+
+`PagedResult<T>` has `Items`, `PageNumber`, `PageSize`, `TotalCount`, `TotalPages`, `HasPreviousPage`, and `HasNextPage`.
+
+For the row count, the script is wrapped as `SELECT COUNT(*) FROM (<script>) AS [__CountSource]`, so a paged script must be a single `SELECT` statement (no CTE, no `ORDER BY` outside the blocks). A trailing `OPTION (...)` hint and semicolon are allowed; the hint is moved outside the subquery for the count.
+
+If you build your own queries, the transforms are also public: `ScriptHelpers.TransposeOrderby`, `ScriptHelpers.TransposePaging`, `ScriptHelpers.TransposeOrderbyAndPaging`, and `ScriptHelpers.RemoveCustomBlocks`. They write the paging values into the SQL as literals, while `QueryPage` passes them as the `@__PageOffset` / `@__PageSize` parameters so every page reuses the same query plan.
+
+### Block syntax
+
 Block tags are case-insensitive and tolerate any spacing or line breaks around them, so all of these are equivalent:
 
 ```sql
@@ -141,44 +214,37 @@ Inside either block, blank lines and lines starting with `--` are ignored.
 
 ### Custom ordering (`CUSTOM_ORDER`)
 
-Each line maps a field name the caller may request to the column (or expression) to sort by:
+Each line maps a field name the caller may request to the column(s) to sort by:
 
 | Line | Meaning |
 | --- | --- |
 | `Id` | Field `Id` sorts by column `Id`. |
-| `Name: FirstName` | Field `Name` sorts by column `FirstName`. |
-| `Name: [First Name]` | Columns may be bracketed or qualified (e.g. `m.FirstName`). |
+| `Position: Ordinal` | Field `Position` sorts by column `Ordinal`. |
+| `Link: Link, Name` | Several columns; the requested direction is applied to each. |
+| `Recent: CreatedDate DESC, Id` | A column with its own `ASC`/`DESC` keeps it; the others get the requested direction. |
+| `Name: [First Name]` | Columns may be bracketed, qualified (`p.FirstName`), or expressions (`COALESCE(Nick, FirstName)`). |
 | `Ordinal [default]` | Used when the caller requests no field. |
-| `Ordinal: FieldOrdinal [default desc]` | A default with its own direction (`[default asc]` also works). |
+| `Position: Ordinal [default desc]` | A default with its own direction (`[default asc]` also works). |
+| `[tiebreaker] Id` | Appended to every `ORDER BY` (unless already in it) so rows with equal sort values page in a stable order. Use a unique column. |
 
-```sql
-SELECT
-	[Id] as [Id],
-	[Name] as [Name],
-	[Link] as [Link],
-	[Ordinal] as [Ordinal]
-FROM
-	[MenuItem]
-/* CUSTOM_ORDER::
-Id
-Name: FirstName
-Link
-Ordinal: FieldOrdinal [default]
-::CUSTOM_ORDER */
-```
+With the [example script](#example-script):
 
 | Requested field / direction | Block is replaced with |
 | --- | --- |
-| `Name` / `asc` | `ORDER BY FirstName ASC` |
-| `link` / `desc` | `ORDER BY Link DESC` (field names are case-insensitive) |
-| *(none)* / *(none)* | `ORDER BY FieldOrdinal ASC` (the `[default]` line) |
+| `Name` / `asc` | `ORDER BY Name ASC, Id ASC` |
+| `link` / `desc` | `ORDER BY Link DESC, Name DESC, Id DESC` (field names are case-insensitive) |
+| `Id` / `desc` | `ORDER BY Id DESC` (the tie-breaker is already present) |
+| *(none)* / *(none)* | `ORDER BY Ordinal ASC, Id ASC` (the `[default]` line) |
+| `Ordinal` / `asc` | Throws — the field is named `Position`, not `Ordinal` |
+
+The clauses are shown on one line here; the generated SQL puts each column on its own line.
 
 Rules:
 
 - Field names are matched case-insensitively. A requested field that isn't listed throws an exception — callers can only sort by what the script allows, so a user-supplied field name never ends up in the SQL text.
-- Direction is `DESC` only when `desc` is requested; otherwise `ASC`. If no direction is requested, the `[default asc|desc]` direction is used, then `ASC`.
+- Direction is `DESC` only when `desc` is requested; otherwise `ASC`. If no direction is requested, the `[default asc|desc]` direction is used, then `ASC`. The tie-breaker uses the same direction.
 - If no field is requested and no line is marked `[default]`, the block is removed and no `ORDER BY` is emitted.
-- More than one `[default]` line, or a line that can't be parsed, throws an exception.
+- More than one `[default]` or `[tiebreaker]` line, or a line that can't be parsed, throws an exception.
 
 ### Custom paging (`CUSTOM_PAGING`)
 
@@ -189,25 +255,7 @@ The block is replaced with `OFFSET {(pageNumber - 1) * pageSize} ROWS FETCH NEXT
 | `DefaultPageSize: 25` | Page size used when the caller doesn't supply one. |
 | `MaxPageSize: 100` | Largest page size a caller may request; anything larger throws an exception. |
 
-```sql
-SELECT
-	[Id] as [Id],
-	[Name] as [Name],
-	[Link] as [Link],
-	[Ordinal] as [Ordinal]
-FROM
-	[MenuItem]
-/* CUSTOM_ORDER::
-Id
-Name: FirstName
-Link
-Ordinal [default]
-::CUSTOM_ORDER */
-/* CUSTOM_PAGING::
-DefaultPageSize: 25
-MaxPageSize: 100
-::CUSTOM_PAGING */
-```
+With the [example script](#example-script):
 
 | Requested page size / page number | Block is replaced with |
 | --- | --- |
@@ -216,10 +264,12 @@ MaxPageSize: 100
 | *(none)* / *(none)* | `OFFSET 0 ROWS FETCH NEXT 25 ROWS ONLY` (page number defaults to 1) |
 | `500` / `1` | Throws — exceeds `MaxPageSize` |
 
+`ScriptHelpers.TransposePaging` writes these values as shown; `QueryPage` uses `@__PageOffset` and `@__PageSize` parameters in their place.
+
 Rules:
 
 - Page numbers are 1-based. A page size below 1 or a page number below 1 throws an exception.
-- If no page size is requested and the block has no `DefaultPageSize`, the block is removed and all rows are returned.
+- If no page size is requested and the block has no `DefaultPageSize`, the block is removed and all rows are returned (`QueryPage` throws instead, since it needs a page size).
 - An empty block (`/* CUSTOM_PAGING:: ::CUSTOM_PAGING */`) is valid: paging then happens only when the caller supplies a page size.
 - SQL Server requires an `ORDER BY` before `OFFSET/FETCH`. Place the paging block after your `ORDER BY` or after a `CUSTOM_ORDER` block that has a `[default]` line, so an `ORDER BY` is always present when paging is applied.
 
